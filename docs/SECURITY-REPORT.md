@@ -1,0 +1,7 @@
+# Security verification — v0.2
+
+Scope: isolated local copy, not GitHub. 26 automated Node HTTP tests passed; provider and local model simulated. No credential required for weather. No actual weather or AI request succeeded. DNS resolution of geocoding-api.open-meteo.com failed in this environment. Browser runtime verification pending (see browser log). No comprehensive SAST/DAST or full Git history scan.
+
+Controls: fixed HTTPS provider hosts; validated Unicode city names; explicit match selection for ambiguous names; selected ID must match geocoding results; no user-supplied upstream URLs or coordinates; redirects rejected; 8-second provider timeout; 256 KiB upstream JSON body limit; bounded cache (200 entries), 12 pending upstream operations and deduplication; 5-minute forecast and 1-hour geocoding cache; existing global 60 API requests/minute and 5 assistant requests/minute; local host/origin validation, loopback binding, static file allowlist, CSP and text-only rendering. AI output limited to 32 KiB upstream JSON, marked unverified, no tools. No weather secrets required. Provider errors generic.
+
+Known gaps: live provider schema and availability unverified; provider limits shared across IPs/processes, not guaranteed by per-process limiter; cache and rate limit reset on restart; no production auth or TLS; real model injection resistance not verified; no n8n execution test; no official severe weather alerts; no assurance of forecast accuracy. Original GitHub secret remains exposed until revoked. No public deployment or repository write authorised.

@@ -1,0 +1,83 @@
+{
+  "name": "WeatherIQ local briefing (inactive demo)",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata"
+  },
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 7 * * *"
+            }
+          ]
+        }
+      },
+      "id": "schedule",
+      "name": "Morning schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "http://127.0.0.1:3000/api/weather?city=Mumbai&id=1275339",
+        "options": {
+          "timeout": 8000
+        }
+      },
+      "id": "weather",
+      "name": "Read local weather",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const w = $input.first().json; const age = Date.now()-Date.parse(w.timestamp); if(w.mode !== 'live' || !Number.isFinite(age) || age < -900000 || age > 3600000 || !Number.isFinite(w.temperature)) return [{json:{status:'suppressed',reason:'Mock, stale or invalid modelled conditions'}}]; return [{json:{status:'review-only',summary:`${w.city}: ${w.temperature}\u00b0C, ${w.condition}`,timestamp:w.timestamp,source:'Open-Meteo',forecast:w.forecast}}];"
+      },
+      "id": "review",
+      "name": "Validate and prepare review",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Morning schedule": {
+      "main": [
+        [
+          {
+            "node": "Read local weather",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read local weather": {
+      "main": [
+        [
+          {
+            "node": "Validate and prepare review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}
