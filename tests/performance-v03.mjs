@@ -1,0 +1,7 @@
+import {createServer} from '../server.js';
+import {performance} from 'node:perf_hooks';
+import assert from 'node:assert/strict';
+let upstream=0;const geo={results:[{id:1275339,name:'Mumbai',country:'India',latitude:19.076,longitude:72.8777}]};
+const payload={timezone:'Asia/Kolkata',utc_offset_seconds:19800,current:{time:'2026-12-03T12:00',temperature_2m:28,relative_humidity_2m:75,wind_speed_10m:12,weather_code:2},daily:{time:['2026-12-03','2026-12-04','2026-12-05','2026-12-06','2026-12-07'],temperature_2m_max:[30,31,30,29,30],temperature_2m_min:[23,24,23,22,23],precipitation_probability_max:[30,20,10,null,40],weather_code:[2,1,0,3,61]}};
+const s=createServer({mode:'live',limit:60,fetcher:async u=>{upstream++;await new Promise(r=>setTimeout(r,15));return Response.json(u.hostname.startsWith('geocoding')?geo:payload);}});await new Promise(r=>s.listen(0,'127.0.0.1',r));const url=`http://127.0.0.1:${s.address().port}/api/weather?city=Mumbai&id=1275339`;
+try{const n=30;const times=await Promise.all(Array.from({length:n},async()=>{const t=performance.now();const r=await fetch(url);assert.equal(r.status,200);const w=await r.json();assert.equal(w.forecast.length,5);return performance.now()-t;}));times.sort((a,b)=>a-b);assert.equal(upstream,2);console.log(JSON.stringify({scope:'local Node; synthetic upstream delay; not production load test',requests:n,success:n,upstreamCalls:upstream,p50Ms:Math.round(times[Math.ceil(n*.5)-1]),p95Ms:Math.round(times[Math.ceil(n*.95)-1]),maxMs:Math.round(times.at(-1))},null,2));}finally{await new Promise(r=>s.close(r));}

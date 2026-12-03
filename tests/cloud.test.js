@@ -14,3 +14,12 @@ test('cloud local AI forced disabled',()=>withCloud({ai:true,model:'test',fetche
 test('invalid cloud hostname fails closed',()=>assert.throws(()=>createServer({publicHost:'evil.test'})));
 test('cloud arbitrary absolute URL rejected',()=>withCloud({},async p=>assert.equal((await req(p,'https://evil.test/api/weather?city=Mumbai')).status,400)));
 test('cloud upstream budget caps uncached calls',()=>{let calls=0;return withCloud({mode:'live',fetcher:async()=>{calls++;return Response.json({});}},async p=>{for(let i=0;i<5;i++)assert.equal((await req(p,'/api/locations?q=City'+i)).status,200);assert.equal((await req(p,'/api/locations?q=City6')).status,503);assert.equal(calls,5);});});
+
+test('cloud signed visitor sessions isolate request limits and retain global ceiling',()=>withCloud({limit:2},async p=>{
+ const path='/api/weather?city=Mumbai';const first=await req(p,path);assert.equal(first.status,200);const cookie=first.headers['set-cookie'][0];assert.match(cookie,/HttpOnly/);assert.match(cookie,/SameSite=Strict/);assert.match(cookie,/Secure/);const a=cookie.split(';')[0];
+ assert.equal((await req(p,path,{headers:{Cookie:a}})).status,200);assert.equal((await req(p,path,{headers:{Cookie:a}})).status,429);
+ const second=await req(p,path);assert.equal(second.status,200);const b=second.headers['set-cookie'][0].split(';')[0];assert.notEqual(a,b);assert.equal((await req(p,path,{headers:{Cookie:b}})).status,200);
+ const forged=a.replace(/.$/,a.endsWith('0')?'1':'0');const f=await req(p,path,{headers:{Cookie:forged}});assert.equal(f.status,200);assert.notEqual(f.headers['set-cookie'][0].split(';')[0],forged);
+ // Rotating session cookies cannot bypass the overall cap. Only isolated local fixture traffic.
+ let rejected=false;for(let i=0;i<60;i++){const r=await req(p,path);if(r.status===429){rejected=true;break;}}assert.equal(rejected,true);
+}));

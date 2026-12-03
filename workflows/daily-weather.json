@@ -30,7 +30,7 @@
       "parameters": {
         "url": "http://127.0.0.1:3000/api/weather?city=Mumbai&id=1275339",
         "options": {
-          "timeout": 8000
+          "timeout": 45000
         }
       },
       "id": "weather",
@@ -44,7 +44,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const w = $input.first().json; const age = Date.now()-Date.parse(w.timestamp); if(w.mode !== 'live' || !Number.isFinite(age) || age < -900000 || age > 3600000 || !Number.isFinite(w.temperature)) return [{json:{status:'suppressed',reason:'Mock, stale or invalid modelled conditions'}}]; return [{json:{status:'review-only',summary:`${w.city}: ${w.temperature}\u00b0C, ${w.condition}`,timestamp:w.timestamp,source:'Open-Meteo',forecast:w.forecast}}];"
+        "jsCode": "const w = $input.first().json; const age = Date.now()-Date.parse(w.timestamp); if(w.mode !== 'live' || w.stale === true || !['Open-Meteo','MET Norway'].includes(w.source) || !Number.isFinite(age) || age < -900000 || age > 3600000 || !Number.isFinite(w.temperature)) return [{json:{status:'suppressed',reason:'Mock, stale or invalid modelled conditions'}}]; return [{json:{status:'review-only',summary:`${w.city}: ${w.temperature}°C, ${w.condition}`,timestamp:w.timestamp,source:w.source,forecast:w.forecast}}];"
       },
       "id": "review",
       "name": "Validate and prepare review",
