@@ -15,7 +15,7 @@ function clearWeather() {
   $('forecast').replaceChildren(); $('ask').querySelector('button').disabled = true;
 }
 function render(w) {
-  status(w.mode==='mock'?'DEMO MODE · Synthetic data; not a real forecast.':'OPEN-METEO · Modelled current conditions: '+w.timestamp+' · '+w.timezone+(w.partial?' · Some measurements unavailable.':''));
+  status(w.mode==='mock'?'DEMO MODE · Synthetic data; not a real forecast.':(w.source||'Weather provider')+' · Modelled conditions: '+w.timestamp+' · '+w.timezone+(w.forecastMethod?' · '+w.forecastMethod:'')+(w.partial?' · Some measurements unavailable.':''));
   text('location', [w.city,w.region,w.country].filter(Boolean).join(', '));
   text('temp',display(w.temperature,'°C')); text('condition',w.condition);
   text('humidity',display(w.humidity,'%')); text('wind',display(w.wind,' km/h'));
