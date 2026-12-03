@@ -6,8 +6,8 @@ export function cityOf(value) {
   return value.trim();
 }
 export async function boundedJSON(response, max = 262144) {
-  if (!response.ok) throw Error('Upstream status');
-  if (!response.body) throw Error('Missing response');
+  if (!response.ok) throw Object.assign(Error('Upstream status'), {upstreamStatus:response.status, diagnostic:'upstream_http'});
+  if (!response.body) throw Object.assign(Error('Missing response'), {diagnostic:'missing_body'});
   const reader = response.body.getReader();
   const chunks = []; let size = 0;
   try {
@@ -15,10 +15,10 @@ export async function boundedJSON(response, max = 262144) {
       const {done, value} = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > max) throw Error('Response too large');
+      if (size > max) throw Object.assign(Error('Response too large'), {diagnostic:'response_too_large'});
       chunks.push(Buffer.from(value));
     }
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw Object.assign(Error('Invalid JSON'), {diagnostic:'invalid_json'}); }
   } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
 }
 function condition(code) {
@@ -33,11 +33,44 @@ function condition(code) {
 }
 const label = v => typeof v === 'string' && v.length <= 120 && v.length > 0;
 const date = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && Number.isFinite(Date.parse(v)) && new Date(v).toISOString().slice(0,10) === v;
-export function createProvider(fetcher) {
+// Log only fixed operation names, approved error categories and numeric status/timing.
+// Never log query strings, coordinates, user prompts, raw responses or error messages.
+export function createProvider(fetcher, {log=()=>{}}={}) {
+  function report(operation, result, extra={}) { log({event:'weather_provider',operation,result,...extra}); }
+  function invalid(operation, field) { report(operation,'invalid_schema',{field}); throw fail(502,'Weather provider returned invalid data. Please retry.'); }
+  function unavailable(field) { return field === null; }
+  const optionalNumber = (v,min,max) => unavailable(v)||finite(v,min,max);
+  const optionalCode = v => unavailable(v)||Number.isInteger(v);
+  function instant(v, offset) {
+    if(finite(v,0,4102444800)) return new Date(v*1000).toISOString();
+    if(typeof v!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$/.test(v)) return null;
+    const t=Date.parse(v+'Z'); if(!Number.isFinite(t)||new Date(t).toISOString().slice(0,16)!==v.slice(0,16))return null;
+    return new Date(t-offset*1000).toISOString();
+  }
+  function dailyLabel(v, offset) {
+    if(date(v))return v;
+    if(finite(v,0,4102444800))return new Date((v+offset)*1000).toISOString().slice(0,10);
+    return null;
+  }
   const cache = new Map(), pending = new Map();
-  async function request(url) {
-    try { return await boundedJSON(await fetcher(url, {signal:AbortSignal.timeout(8000), redirect:'error'})); }
-    catch { throw fail(502, 'Weather provider unavailable or invalid response.'); }
+  async function request(url, operation) {
+    const start=Date.now(); let response;
+    try {
+      response=await fetcher(url,{signal:AbortSignal.timeout(12000),redirect:'error'});
+      const value=await boundedJSON(response);
+      report(operation,'http_ok',{status:response.status,elapsedMs:Date.now()-start});
+      return value;
+    } catch(error) {
+      const allowed=['upstream_http','missing_body','response_too_large','invalid_json','local_budget'];
+      const code=error?.cause?.code;
+      const networkCodes=['ENOTFOUND','EAI_AGAIN','ECONNRESET','ECONNREFUSED','ETIMEDOUT','UND_ERR_CONNECT_TIMEOUT','UND_ERR_SOCKET'];
+      const category=allowed.includes(error?.diagnostic)?error.diagnostic: ['TimeoutError','AbortError'].includes(error?.name)?'timeout':networkCodes.includes(code)?code:'network_or_stream';
+      const status=Number.isInteger(response?.status)?response.status:undefined;
+      report(operation,category,{status,elapsedMs:Date.now()-start});
+      if(status===429||category==='local_budget')throw fail(503,'Weather service is busy. Please retry in a minute.');
+      if(category==='timeout'||category==='UND_ERR_CONNECT_TIMEOUT')throw fail(504,'Weather provider timed out. Please retry.');
+      throw fail(502,'Weather provider unavailable or invalid response.');
+    }
   }
   async function cached(key, ttl, work) {
     const old = cache.get(key);
@@ -55,8 +88,8 @@ export function createProvider(fetcher) {
     return cached('geo:'+name.toLowerCase(), 3600000, async()=>{
       const url = new URL('https://geocoding-api.open-meteo.com/v1/search');
       url.search = new URLSearchParams({name,count:'8',language:'en',format:'json'});
-      const d = await request(url);
-      if (!d || typeof d !== 'object' || d.error || (d.results !== undefined && !Array.isArray(d.results))) throw fail(502,'Invalid geocoding response.');
+      const d = await request(url,'geocoding');
+      if (!d || typeof d !== 'object' || d.error || (d.results !== undefined && !Array.isArray(d.results))) invalid('geocoding','results');
       return (d.results || []).slice(0,8).filter(x=>Number.isSafeInteger(x.id)&&x.id>0&&label(x.name)&&finite(x.latitude,-90,90)&&finite(x.longitude,-180,180)).map(x=>({id:x.id,name:x.name,region:label(x.admin1)?x.admin1:'',country:label(x.country)?x.country:'',latitude:x.latitude,longitude:x.longitude}));
     });
   }
@@ -68,17 +101,29 @@ export function createProvider(fetcher) {
     if (!place) throw fail(400,'Invalid location selection.');
     return cached('forecast:'+place.id,300000,async()=>{
       const url = new URL('https://api.open-meteo.com/v1/forecast');
-      url.search = new URLSearchParams({latitude:String(place.latitude),longitude:String(place.longitude),current:'temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code',daily:'temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code',timezone:'auto',timeformat:'unixtime',forecast_days:'5',temperature_unit:'celsius',wind_speed_unit:'kmh'});
-      const d=await request(url), c=d?.current, f=d?.daily;
-      if (!finite(c?.temperature_2m,-100,70)||!finite(c?.relative_humidity_2m,0,100)||!finite(c?.wind_speed_10m,0,600)||!Number.isInteger(c?.weather_code)||!finite(c?.time,0,4102444800)||!finite(d?.utc_offset_seconds,-50400,50400)||!label(d?.timezone)) throw fail(502,'Invalid weather response.');
+      url.search = new URLSearchParams({latitude:String(place.latitude),longitude:String(place.longitude),current:'temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code',daily:'temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code',timezone:'auto',timeformat:'iso8601',forecast_days:'5',temperature_unit:'celsius',wind_speed_unit:'kmh'});
+      const d=await request(url,'forecast'), c=d?.current, f=d?.daily;
+      if(!d||d.error||!finite(d.utc_offset_seconds,-50400,50400)||!label(d.timezone))invalid('forecast','metadata');
+      const timestamp=instant(c?.time,d.utc_offset_seconds);
+      if(!timestamp)invalid('forecast','current.time');
+      for(const [key,min,max] of [['temperature_2m',-100,70],['relative_humidity_2m',0,100],['wind_speed_10m',0,600]]){
+        if(!optionalNumber(c[key],min,max))invalid('forecast','current.'+key);
+      }
+      if(!optionalCode(c.weather_code))invalid('forecast','current.weather_code');
       const keys=['time','temperature_2m_max','temperature_2m_min','precipitation_probability_max','weather_code'];
-      if (!keys.every(k=>Array.isArray(f?.[k])&&f[k].length===5)) throw fail(502,'Invalid forecast response.');
+      if(!keys.every(k=>Array.isArray(f?.[k])&&f[k].length===5))invalid('forecast','daily.array_lengths');
       const forecast=f.time.map((t,i)=>{
-        const hi=f.temperature_2m_max[i],lo=f.temperature_2m_min[i],rain=f.precipitation_probability_max[i],code=f.weather_code[i];
-        if(!finite(t,0,4102444800)||!finite(hi,-100,70)||!finite(lo,-100,70)||lo>hi||!(rain===null||finite(rain,0,100))||!Number.isInteger(code)) throw fail(502,'Invalid forecast response.');
-        return {label:new Date((t+d.utc_offset_seconds)*1000).toISOString().slice(0,10),temperature:hi,min:lo,rain,condition:condition(code)};
+        const hi=f.temperature_2m_max[i],lo=f.temperature_2m_min[i],rain=f.precipitation_probability_max[i],code=f.weather_code[i],day=dailyLabel(t,d.utc_offset_seconds);
+        if(!day)invalid('forecast','daily.time');
+        if(!optionalNumber(hi,-100,70)||!optionalNumber(lo,-100,70)||(hi!==null&&lo!==null&&lo>hi))invalid('forecast','daily.temperature');
+        if(!optionalNumber(rain,0,100))invalid('forecast','daily.precipitation_probability_max');
+        if(!optionalCode(code))invalid('forecast','daily.weather_code');
+        return {label:day,temperature:hi,min:lo,rain,condition:code===null?'Unavailable':condition(code)};
       });
-      return {city:place.name,region:place.region,country:place.country,temperature:c.temperature_2m,humidity:c.relative_humidity_2m,wind:c.wind_speed_10m,rain:forecast[0].rain,condition:condition(c.weather_code),mode:'live',source:'Open-Meteo',timezone:d.timezone,timestamp:new Date(c.time*1000).toISOString(),forecast};
+      const partial=[c.temperature_2m,c.relative_humidity_2m,c.wind_speed_10m,c.weather_code,...forecast.flatMap(x=>[x.temperature,x.min,x.rain])].some(v=>v===null);
+      if(c.temperature_2m===null&&forecast.every(x=>x.temperature===null&&x.min===null))invalid('forecast','no_temperature_data');
+      report('forecast','schema_ok',{days:forecast.length,partial});
+      return {city:place.name,region:place.region,country:place.country,temperature:c.temperature_2m,humidity:c.relative_humidity_2m,wind:c.wind_speed_10m,rain:forecast[0].rain,condition:c.weather_code===null?'Unavailable':condition(c.weather_code),mode:'live',source:'Open-Meteo',timezone:d.timezone,timestamp,forecast,partial};
     });
   }
   return {search,weather};

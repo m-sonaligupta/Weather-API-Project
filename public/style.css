@@ -4,3 +4,5 @@
 footer a { color: var(--accent); }
 .forecast article { overflow-wrap: anywhere; min-width: 0; }
 @media(max-width:560px){ .forecast { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+
+#retry{margin-bottom:16px}button:disabled{opacity:.55;cursor:not-allowed} [hidden]{display:none!important}

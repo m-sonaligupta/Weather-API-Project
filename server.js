@@ -10,13 +10,13 @@ const headers = {'Content-Security-Policy':"default-src 'self'; script-src 'self
 function fail(status,message){ return Object.assign(new Error(message),{status}); }
 function cityOf(value){ if(typeof value!=='string'||!Object.hasOwn(samples,value)) throw fail(400,'Choose a supported city.'); return value; }
 function mock(city){ const [temperature,humidity,wind,rain,condition]=samples[city]; return {city,temperature,humidity,wind,rain,condition,mode:'mock',country:'India',source:'Synthetic data',timestamp:null,forecast:[0,1,-1,-2,1].map((delta,i)=>({label:`Day ${i+1}`,temperature:temperature+delta}))}; }
-export function createServer({mode='mock',ai=false,model='',fetcher=fetch,limit=60,aiLimit=5,publicHost=''}={}) {
+export function createServer({mode='mock',ai=false,model='',fetcher=fetch,limit=60,aiLimit=5,publicHost='',logger=()=>{},probe=false}={}) {
  if(publicHost&&!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.onrender\.com$/.test(publicHost)) throw Error('Invalid public hostname.');
  const publicMode=Boolean(publicHost);
  // Public demo has a conservative process-local upstream budget; caches avoid repeated requests.
  let upstreamStart=Date.now(), upstreamCount=0, dayStart=Date.now(), dayCount=0;
- const guardedFetch=publicMode?async(...args)=>{const now=Date.now();if(now-upstreamStart>=60000){upstreamStart=now;upstreamCount=0;}if(now-dayStart>=86400000){dayStart=now;dayCount=0;}if(upstreamCount>=5||dayCount>=1000)throw Error('Upstream budget reached');upstreamCount++;dayCount++;return fetcher(...args);}:fetcher;
- const provider=createProvider(guardedFetch); let windowStart=Date.now(), requests=0, aiRequests=0;
+ const guardedFetch=publicMode?async(...args)=>{const now=Date.now();if(now-upstreamStart>=60000){upstreamStart=now;upstreamCount=0;}if(now-dayStart>=86400000){dayStart=now;dayCount=0;}if(upstreamCount>=5||dayCount>=1000)throw Object.assign(Error('Upstream budget reached'),{diagnostic:'local_budget'});upstreamCount++;dayCount++;return fetcher(...args);}:fetcher;
+ const provider=createProvider(guardedFetch,{log:logger}); let windowStart=Date.now(), requests=0, aiRequests=0;
  const city = value => mode==='mock' ? cityOf(value) : validCity(value);
  async function weather(name,id){
   if(mode==='mock') return mock(cityOf(name));
@@ -58,7 +58,13 @@ export function createServer({mode='mock',ai=false,model='',fetcher=fetch,limit=
     json(200,await assistant(city(data.city),data.question,data.id));return;
    }
    throw fail(404,'Not found.');
-  }catch(error){if(!res.headersSent)json(error.status||500,{error:error.status?error.message:'Unexpected server error.'});else res.end();}
+  }catch(error){if(!res.headersSent){if(error.status===503)res.setHeader('Retry-After','60');json(error.status||500,{error:error.status?error.message:'Unexpected server error.'});}else res.end();}
+ });
+ // A single bounded live smoke probe uses the same integration and budget as real requests.
+ // No raw weather response or user data is logged. Failure is visible, not treated as success.
+ if(probe&&publicMode&&mode==='live')server.once('listening',async()=>{
+  try {const w=await provider.weather('Mumbai',1275339);logger({event:'weather_live_probe',result:'passed',days:w.forecast.length,partial:w.partial});}
+  catch(error){logger({event:'weather_live_probe',result:'failed',status:error.status||500});}
  });
  server.maxRequestsPerSocket=100;
  return server;
@@ -67,5 +73,5 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const port=Number(process.env.PORT||3000);
  const publicHost=process.env.RENDER==='true'?process.env.RENDER_EXTERNAL_HOSTNAME||'':'';
  if(process.env.RENDER==='true'&&!publicHost)throw Error('Render hostname missing.');
- createServer({mode:process.env.WEATHER_MODE||'mock',ai:!publicHost&&process.env.AI_ENABLED==='true',model:process.env.LOCAL_AI_MODEL||'',publicHost}).listen(port,publicHost?'0.0.0.0':'127.0.0.1',()=>console.log(`WeatherIQ: ${publicHost?'https://'+publicHost:'http://127.0.0.1:'+port}`));
+ createServer({mode:process.env.WEATHER_MODE||'mock',ai:!publicHost&&process.env.AI_ENABLED==='true',model:process.env.LOCAL_AI_MODEL||'',publicHost,probe:Boolean(publicHost),logger:entry=>console.log(JSON.stringify(entry))}).listen(port,publicHost?'0.0.0.0':'127.0.0.1',()=>console.log(`WeatherIQ: ${publicHost?'https://'+publicHost:'http://127.0.0.1:'+port}`));
 }
