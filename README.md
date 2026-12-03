@@ -1,6 +1,6 @@
 # WeatherIQ v0.2 — keyless weather lab
 
-Local-only, non-commercial educational prototype. No GitHub changes. Node.js 22+; zero external npm runtime dependencies.
+Non-commercial educational prototype. Local mode is the default; Render hosting uses a separate cloud configuration. Node.js 22+; zero external npm runtime dependencies.
 
 ## Windows setup
 
@@ -18,4 +18,8 @@ AI disabled by default. Load a model in LM Studio at 127.0.0.1:1234; set `AI_ENA
 
 ## Security and testing
 
-`npm test` runs mocked provider and HTTP integration tests. Optional `tests/browser_check.py` requires Playwright and Chromium; adjust executable path for Windows. See docs for results and limitations. Live DNS/network and browser rendering remain unverified. The original OpenWeather credential in GitHub is unchanged and still needs revocation. Do not publish this local server without separate review.
+`npm test` runs mocked provider and HTTP integration tests. Optional `tests/browser_check.py` requires Playwright and Chromium; adjust executable path for Windows. See docs for results and limitations. Live DNS/network and browser rendering remain unverified. The original OpenWeather credential in GitHub is unchanged and still needs revocation. The hosted demo keeps AI and n8n disabled.
+
+## Render demo deployment
+
+Use only the reviewed branch, Free plan, Node runtime, `npm ci && npm test` build, `npm start` start, `WEATHER_MODE=live`, and `AI_ENABLED=false`. Render sets `RENDER`, `RENDER_EXTERNAL_HOSTNAME` and `PORT`. The server binds to all interfaces only on Render, allows exactly the configured HTTPS host, rejects foreign origins, and disables local AI. `/healthz` is an inexpensive status endpoint. The public demo allows at most five upstream calls per minute and 1,000 per running process per day, with caching; process restarts reset counters, so this is not a persistent quota guarantee. Free hosting may sleep and API service is best-effort. Original credential revocation, comprehensive scans and live verification remain release gates; this is a demo, not a production-certified service.
